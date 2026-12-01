@@ -32,3 +32,31 @@ The HPA controls total replicas between two and six at a 70% CPU target. Argo al
 The `k8s-argo-canary-test` drill sends live k6 traffic and verifies healthy promotion, an error-rate abort, and a latency abort, then restores the stable revision. Screenshots should show rollout status, the AnalysisRun measurements, and HPA target/replica count. Analysis and Prometheus data are local to the kind cluster and retained for 24 hours only.
 
 **Alternatives considered:** an ingress traffic router would provide exact request percentages, but adds another controller to this small lab. Replica-ratio splitting is enough to teach progressive delivery and has an explicit odd-replica limitation. A single historical baseline would not compare the exact versions serving during the canary; the AnalysisTemplate instead uses each rollout's stable and latest pod hashes.
+
+### 3. Expand and backfill the orders schema
+
+The orders table gains an additive `currency` column. The API accepts an optional currency and uses `SCHEMA_CONTRACT=v1|v2` to model old and new application versions.
+
+| Migration | Change |
+|---|---|
+| `002_expand.sql` | Add nullable `currency TEXT`. |
+| `003_backfill.sql` | Repeatably set old NULL values to `USD`. |
+| Future contract | Set `NOT NULL` only after old pods are gone and a NULL-count check passes. |
+
+The v1 contract does not read or write `currency`, so it remains compatible with the expanded schema. The v2 contract writes currency and normalizes a NULL value to USD on reads. Rehearsal deployed v2, wrote an EUR order, rolled back to v1, read the EUR order, wrote a v1 order, then returned to v2 and read the v1 order as USD. The repeatable backfill left zero NULL currency values.
+
+**Alternative considered:** add `currency` with a default and `NOT NULL` in one step. The staged migration keeps the schema change additive and lets both application contracts run during the release.
+
+### 4. Bound retries and make order creation idempotent
+
+The orders API stores an idempotency key and request hash with each order. A retry after a post-commit timeout returns the original result; reusing a key with a different request is rejected. The independent mission compares exponential backoff with and without full jitter and caps retries with a token budget.
+
+Results: keyed retries stored 100 orders with zero duplicates across 100 forced post-commit timeouts; unkeyed requests stored 400 rows for 100 logical orders. Full jitter drained the 200-client backlog in 1.49 seconds versus 2.46 seconds without jitter, while increasing attempt amplification from 5.22× to 5.61×. A retry budget reduced amplification from 3.0× to 1.1× under sustained latency.
+
+## Consequences
+
+- Rollout aborts protect availability and latency, while schema compatibility tests protect data behavior; neither check replaces the other.
+- Canary analysis needs traffic and valid metrics for both ReplicaSets. The release gate and canary drill supply k6 traffic, and the analysis fails closed if measurements error.
+- Prometheus uses an emptyDir and short retention for this lab; cluster recreation clears the analysis history.
+- The future contract migration remains deferred until all v1 pods are gone and backfill verification reports zero NULL rows.
+- Generated logs, JSON results, and charts stay ignored by Git. Attach screenshots from outside the repository to the relevant PRs.
