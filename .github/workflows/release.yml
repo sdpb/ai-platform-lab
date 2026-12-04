@@ -90,6 +90,7 @@ jobs:
       - name: Scan pushed image (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          version: v0.77.0
           image-ref: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}@${{ steps.build-image.outputs.digest }}
           severity: CRITICAL,HIGH
           ignore-unfixed: true
@@ -101,6 +102,7 @@ jobs:
         env:
           TRIVY_PLATFORM: linux/arm64
         with:
+          version: v0.77.0
           image-ref: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}@${{ steps.build-image.outputs.digest }}
           severity: CRITICAL,HIGH
           ignore-unfixed: true
@@ -117,6 +119,7 @@ jobs:
       - name: Generate SBOM (CycloneDX)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
+          version: v0.77.0
           image-ref: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}@${{ steps.build-image.outputs.digest }}
           format: cyclonedx
           output: sbom.cdx.json
