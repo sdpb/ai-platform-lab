@@ -2,7 +2,6 @@ name: Release Pipeline
 on:
   push:
     branches: [ "main" ]
-    # Infra and docs changes do not change the image; terraform.yml handles infra.
     paths-ignore:
       - "platform/terraform/**"
       - "missions/**"
@@ -21,14 +20,13 @@ jobs:
   build-and-push:
     needs: test
     runs-on: ubuntu-latest
-    # Two runs for the same commit must not push the same immutable tag concurrently
     concurrency:
       group: build-${{ github.sha }}
       cancel-in-progress: false
     permissions:
       contents: read
-      id-token: write      # Required for OIDC
-      attestations: write  # Required for generating provenance
+      id-token: write
+      attestations: write
     outputs:
       image-digest: ${{ steps.build-image.outputs.digest }}
     steps:
@@ -47,9 +45,6 @@ jobs:
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
 
-      # Tags are immutable, so a re-run of the same commit (re-run jobs, flaky later step)
-      # must reuse the image already pushed for this SHA instead of pushing it again.
-      # batch-get-image is already allowed by the build role; no extra IAM needed.
       - name: Look up existing image for this commit
         id: existing
         env:
@@ -80,13 +75,10 @@ jobs:
             echo "digest=$EXISTING_DIGEST" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # amd64 for cloud runners, arm64 for the kind cluster on the Apple-silicon runner.
-          # One index digest covers both; provenance comes from the GitHub attestation below.
           docker buildx build --platform linux/amd64,linux/arm64 --provenance=false \
             -t $IMAGE_URI:$IMAGE_TAG --metadata-file meta.json --push .
           echo "digest=$(jq -r '.["containerimage.digest"]' meta.json)" >> "$GITHUB_OUTPUT"
 
-      # test.yml scanned a different local build; gate the exact digest we attest and deploy.
       - name: Scan pushed image (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -96,7 +88,6 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
 
-      # The scan above pulls the runner's platform (amd64); kind runs the arm64 variant.
       - name: Scan pushed image, arm64 variant (Trivy)
         uses: aquasecurity/trivy-action@v0.36.0
         env:
@@ -115,7 +106,6 @@ jobs:
           subject-digest: ${{ steps.build-image.outputs.digest }}
           push-to-registry: false
 
-      # SBOM of the exact pushed image (by digest), attested so consumers can verify it
       - name: Generate SBOM (CycloneDX)
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -138,18 +128,15 @@ jobs:
           name: sbom-${{ github.sha }}
           path: sbom.cdx.json
 
-  # Deploy jobs run on the self-hosted runner next to the local kind cluster (label `kind`).
-  # Public repo: only this workflow targets that label, it runs only on pushes to main, and each
-  # job is gated by its GitHub environment. PR workflows always use GitHub-hosted runners.
   deploy-staging:
     needs: build-and-push
-    runs-on: [self-hosted, kind]
+    runs-on: ubuntu-latest
     environment: staging
     concurrency: staging
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write     # Required for OIDC
+      id-token: write
     env:
       ENV: staging
     steps:
@@ -201,7 +188,6 @@ jobs:
             scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
           fi
 
-      # The stage 2 runtime guarantees, re-proven on every release against the shipped image.
       - name: Runtime tests (smoke, shutdown under load, slow start, dependency outage)
         run: |
           set -o pipefail
@@ -229,7 +215,7 @@ jobs:
 
   deploy-production:
     needs: [build-and-push, deploy-staging]
-    runs-on: [self-hosted, kind]
+    runs-on: ubuntu-latest
     environment: production
     concurrency: production
     timeout-minutes: 20
@@ -270,7 +256,6 @@ jobs:
           gh attestation verify oci://${{ steps.image.outputs.ref }} -R ${{ github.repository }}
           gh attestation verify oci://${{ steps.image.outputs.ref }} -R ${{ github.repository }} --predicate-type https://cyclonedx.org/bom
 
-      # Same digest staging tested: promoted, never rebuilt.
       - name: Deploy the attested digest to kind (with rollout gate on updates)
         env:
           SECRET_ID: ${{ env.ENV }}/orderlab-secrets
