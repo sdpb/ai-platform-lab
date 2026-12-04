@@ -30,8 +30,10 @@ python3 scripts/lab.py smoke
 | Orders API / Swagger | [localhost:8000/docs](http://localhost:8000/docs) | Interactive API and schemas |
 | Payment stub / Swagger | [localhost:8001/docs](http://localhost:8001/docs) | Downstream contract and fault switches |
 | Grafana dashboard | [localhost:3000/d/orderlab](http://localhost:3000/d/orderlab) | Latency, traffic, errors, dependencies, memory, alerts |
+| Grafana Explore | [localhost:3000/explore](http://localhost:3000/explore) | Tempo traces, Loki logs and Prometheus exemplars linked by `trace_id` |
 | Prometheus | [localhost:9090](http://localhost:9090) | Queries, targets, alert states |
-| Jaeger | [localhost:16686](http://localhost:16686) | Distributed traces across both Python services |
+
+Telemetry runs in one `grafana/otel-lgtm` container (OpenTelemetry Collector, Tempo, Loki, Prometheus, Grafana). It is a local and CI sandbox only, never a production backend. Both services send traces and logs over OTLP; Prometheus scrapes `/metrics` in OpenMetrics format so latency buckets carry `trace_id` exemplars. `make trace-slow` sends one 800 ms order and proves the same `trace_id` appears in Tempo, Loki and an exemplar, then prints the TraceQL, LogQL and PromQL to open it in Explore.
 
 Grafana login: `admin`; password: `GRAFANA_PASSWORD` in `.env`. Ports bind to loopback. PostgreSQL is reachable only inside the Compose network. Local fault endpoints require `X-Lab-Token`; the CLI reads it from `.env`. This is a synthetic-data lab, with no end-user authentication or real payment processing.
 
@@ -106,7 +108,7 @@ curl -i http://localhost:8000/orders \
 
 The response contains an order ID, integer-cent total, payment ID, and `confirmed` status. Repeat the same key and body: receive the original order (HTTP 200, `Idempotent-Replayed: true`). Reuse a key with a different body: HTTP 409. Read it at `GET /orders/{id}` or list recent orders at `GET /orders?limit=20`.
 
-`X-Trace-ID` links the response to a Jaeger trace; structured Docker logs contain the same trace ID and a bounded request ID. Metrics use route templates, not order/customer IDs.
+`X-Trace-ID` links the response to its Tempo trace; JSON logs carry the same `trace_id` plus `span_id` and reach Loki over OTLP. Metrics use route templates, not order/customer IDs.
 
 ## Architecture
 
@@ -115,8 +117,9 @@ client / load generator -> orders-api -> payments-stub
                              |                |
                              +--> PostgreSQL <-+
                              |                |
-                             +-- OTLP traces --> Jaeger
-Prometheus --scrapes--> both APIs --> Grafana queries Prometheus
+                             +-- OTLP traces + logs --> otel-lgtm (Tempo, Loki)
+otel-lgtm Prometheus --scrapes OpenMetrics + exemplars--> both APIs
+Grafana links Prometheus exemplars <-> Tempo traces <-> Loki logs by trace_id
 backup archive --restore--> isolated restore-db + restore-api + restore-payments
 ```
 
@@ -193,7 +196,7 @@ python3 scripts/lab.py --env-file .env.staging up --no-build
 python3 scripts/lab.py --env-file .env.staging smoke
 ```
 
-Staging uses port 9000 for the API, 9001 for the stub, 4000 for Grafana, 10090 for Prometheus, and 17686 for Jaeger. It has independent networks, volumes, credentials, and data. `--no-build` reuses the same local application image. Use `--env-file .env.staging` before the operation on every `lab.py` command. The load tool accepts `--url http://localhost:9000`.
+Staging uses port 9000 for the API, 9001 for the stub, 4000 for Grafana, 10090 for Prometheus. It has independent networks, volumes, credentials, and data. `--no-build` reuses the same local application image. Use `--env-file .env.staging` before the operation on every `lab.py` command. The load tool accepts `--url http://localhost:9000`.
 
 ## Backup and restore
 
@@ -230,4 +233,4 @@ python3 scripts/lab.py down
 python3 scripts/lab.py --env-file .env.staging down
 ```
 
-These keep named database volumes. For a deliberate complete lab reset, `docker compose --profile recovery down -v` removes this environment’s data volumes; backups remain on disk. Only run it when you intend to delete the lab data. Docker log rotation and 24-hour Prometheus retention bound common local storage growth; Jaeger uses its default in-memory store, so traces are ephemeral.
+These keep named database volumes. For a deliberate complete lab reset, `docker compose --profile recovery down -v` removes this environment’s data volumes; backups remain on disk. Only run it when you intend to delete the lab data. Docker log rotation bounds container log growth; traces, logs and metrics live in the `lgtm-data` volume and use the image's default retention.

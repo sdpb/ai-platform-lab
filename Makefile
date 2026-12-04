@@ -1,4 +1,4 @@
-.PHONY: init up down test verify load reset-faults tf-fmt tf-validate tf-test
+.PHONY: init up down test verify trace-slow load reset-faults tf-fmt tf-validate tf-test
 init:
 	python3 scripts/lab.py init
 up:
@@ -9,6 +9,8 @@ test:
 	python3 scripts/lab.py test
 verify:
 	python3 scripts/verify.py
+trace-slow:
+	python3 scripts/trace_slow.py
 load:
 	python3 scripts/load.py --output evidence/baseline.json
 reset-faults:
@@ -28,13 +30,10 @@ tf-test:
 		terraform -chdir=platform/terraform/modules/$$m test; \
 	done
 
-# Local kind cluster (Week 3). ENV=staging|production picks the overlay/namespace.
 ENV ?= staging
 K8S_NS := orderlab-$(ENV)
-# Never act on whatever kubectl context happens to be current.
 KUBECTL := kubectl --context kind-orderlab
 API_RESTARTS = $(KUBECTL) -n $(K8S_NS) get pods -l app.kubernetes.io/name=api -o custom-columns=POD:.metadata.name,READY:.status.containerStatuses[0].ready,RESTARTS:.status.containerStatuses[0].restartCount
-# Pass criterion of the slow-start and dependency tests: no api container restarted.
 NO_RESTARTS = test "$$($(KUBECTL) -n $(K8S_NS) get pods -l app.kubernetes.io/name=api -o jsonpath='{.items[*].status.containerStatuses[0].restartCount}' | tr ' ' '\n' | awk '{s+=$$1} END {print s+0}')" = 0
 API_RESTART = if $(KUBECTL) -n $(K8S_NS) get rollout api >/dev/null 2>&1; then kubectl argo rollouts --context kind-orderlab -n $(K8S_NS) restart api; else $(KUBECTL) -n $(K8S_NS) rollout restart deployment/api; fi
 API_WAIT = if $(KUBECTL) -n $(K8S_NS) get rollout api >/dev/null 2>&1; then kubectl argo rollouts --context kind-orderlab -n $(K8S_NS) status api --timeout=300s; else $(KUBECTL) -n $(K8S_NS) rollout status deployment/api --timeout=300s; fi
@@ -58,8 +57,6 @@ k8s-smoke:
 k8s-down:
 	kind delete cluster --name orderlab
 
-# Week 3 runtime checks. Load runs in-cluster (k6 pod -> Service), not through a port-forward.
-# The shutdown test restarts every api pod (each one is terminated) while k6 sends 20 orders/s.
 K6_IMAGE := grafana/k6:2.3.0
 .PHONY: k8s-shutdown-test k8s-slow-start-test k8s-dependency-test
 k8s-shutdown-test:
@@ -74,7 +71,6 @@ k8s-shutdown-test:
 	$(API_RESTARTS) || status=1; \
 	$(NO_RESTARTS) || { echo 'FAIL: an api container restarted during the shutdown test'; status=1; }; \
 	exit $$status
-# Simulates a 60 s slow startup on a rolling update, then reports restarts.
 k8s-slow-start-test:
 	@if $(KUBECTL) -n $(K8S_NS) get rollout api >/dev/null 2>&1; then \
 		platform/k8s/tests/slow-start.sh $(K8S_NS); \
@@ -85,7 +81,6 @@ k8s-slow-start-test:
 		$(KUBECTL) -n $(K8S_NS) set env deployment/api STARTUP_DELAY_SECONDS-; \
 		$(KUBECTL) -n $(K8S_NS) rollout status deployment/api --timeout=300s; \
 	fi
-# Payments down for 60 s: api pods must stay Ready (readiness checks only the DB) and never restart.
 k8s-dependency-test:
 	$(KUBECTL) -n $(K8S_NS) scale deployment/payments --replicas=0
 	sleep 60

@@ -16,7 +16,7 @@ x-app: &app
   environment: &env
     DATABASE_URL: postgresql://lab:${POSTGRES_PASSWORD:?Run python3 scripts/lab.py init}@db:5432/orders
     LAB_ADMIN_TOKEN: ${LAB_ADMIN_TOKEN:?Run python3 scripts/lab.py init}
-    OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+    OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
     APP_VERSION: ${APP_VERSION:-local}
     DB_POOL_SIZE: ${DB_POOL_SIZE:-8}
     DEPENDENCY_TIMEOUT: ${DEPENDENCY_TIMEOUT:-0.4}
@@ -69,35 +69,29 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
     healthcheck: *api-health
-  prometheus:
+  lgtm:
     logging: *logging
-    image: prom/prometheus:v3.5.0
-    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=24h"]
-    ports: ["127.0.0.1:${PROMETHEUS_PORT:-9090}:9090"]
-    volumes:
-      - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
-      - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
-      - prometheus-data:/prometheus
-    mem_limit: 384m
-  jaeger:
-    logging: *logging
-    image: cr.jaegertracing.io/jaegertracing/jaeger:2.20.0
-    ports: ["127.0.0.1:${JAEGER_PORT:-16686}:16686"]
-    mem_limit: 384m
-  grafana:
-    logging: *logging
-    image: grafana/grafana:12.1.1
+    image: grafana/otel-lgtm:0.11.17@sha256:15b963783b3dc24a6256ebc1bffd4fc6c133348810faf86ecaa939912fd311b6
     environment:
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?Run python3 scripts/lab.py init}
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
       GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
-    ports: ["127.0.0.1:${GRAFANA_PORT:-3000}:3000"]
+    ports:
+      - 127.0.0.1:${GRAFANA_PORT:-3000}:3000
+      - 127.0.0.1:${PROMETHEUS_PORT:-9090}:9090
     volumes:
-      - ./observability/grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./observability/grafana/dashboard.json:/var/lib/grafana/dashboards/orders.json:ro
-      - grafana-data:/var/lib/grafana
-    mem_limit: 384m
+      - ./observability/prometheus.yml:/otel-lgtm/prometheus.yaml:ro
+      - ./observability/alerts.yml:/otel-lgtm/alerts.yml:ro
+      - ./observability/grafana/provisioning/dashboards/default.yml:/otel-lgtm/grafana/conf/provisioning/dashboards/orderlab.yaml:ro
+      - ./observability/grafana/dashboard.json:/otel-lgtm/dashboards/orders.json:ro
+      - lgtm-data:/data
+    healthcheck:
+      test: [CMD, test, -f, /tmp/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+    mem_limit: 2g
   tests:
     <<: *app
     profiles: [tools]
@@ -147,5 +141,4 @@ services:
 volumes:
   db-data:
   restore-data:
-  prometheus-data:
-  grafana-data:
+  lgtm-data:

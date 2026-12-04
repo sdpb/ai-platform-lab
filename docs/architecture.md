@@ -23,14 +23,14 @@ API database queries specify their result columns. This is intentional: adding a
 
 ## Telemetry
 
-- JSON logs: service, route, method, status, duration, request ID, trace ID. No request bodies, tokens, or database connection strings are logged by application code.
-- Prometheus: HTTP count/latency, dependency attempts by outcome, committed-payment counter, standard process metrics. Histogram/count labels avoid order IDs and URLs with variable identifiers.
-- Jaeger: server spans for both HTTP services, an order-confirmation span, a payment-commit span, and per-attempt dependency spans. W3C trace context crosses the HTTP dependency boundary.
-- Grafana: a provisioned six-panel dashboard and Prometheus/Jaeger data sources. Logs stay in Docker; no log aggregation platform is installed.
+- JSON logs: `service.name`, route, method, status, duration, request ID, `trace_id`, `span_id`, exported to Loki over OTLP. No request bodies, tokens, or database connection strings are logged by application code.
+- Prometheus: HTTP count, latency split by `status_class` with `trace_id` exemplars, database pool connections by state, dependency attempts by outcome, committed-payment counter, standard process metrics. Histogram/count labels avoid order IDs and URLs with variable identifiers.
+- Tempo: server spans for both HTTP services, an order-confirmation span, a payment-commit span, and per-attempt dependency spans. W3C trace context crosses the HTTP dependency boundary.
+- Grafana: a provisioned six-panel dashboard plus the `grafana/otel-lgtm` Prometheus, Tempo and Loki data sources, linked by `trace_id`. The image is a local and CI sandbox, not a production backend.
 
 The SLO example concerns valid `POST /orders` requests: 2xx are good events; 5xx are bad events. Validation/conflict 4xx are excluded from the SLO denominator but cause load-test gates to fail as unexpected workload behavior. A `rejected` payment order is a valid processed outcome, not an availability failure. The burn alert combines 1h and 5m error ratios at a 14.4× burn threshold for a 99.9% target, with a minimum 1,000-event sample. Low traffic and absent instrumentation have separate non-page signals. Notifications are not sent externally; inspect alert states in Prometheus.
 
-Metrics and traces are not proofs of a 30-day SLO. Prometheus retains only 24 hours locally; Jaeger memory storage is intentionally ephemeral.
+Metrics and traces are not proofs of a 30-day SLO. Local Prometheus, Tempo and Loki storage lives in a disposable Docker volume.
 
 ## Fault controls
 

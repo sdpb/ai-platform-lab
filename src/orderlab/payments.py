@@ -3,11 +3,17 @@ import uuid
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException, Request
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
+from prometheus_client import Counter
 from pydantic import BaseModel, Field
-from starlette.responses import Response
 
-from orderlab.common import install_telemetry, log, pool_from_env, require_admin, setup_tracing
+from orderlab.common import (
+    install_telemetry,
+    log,
+    metrics_response,
+    pool_from_env,
+    require_admin,
+    setup_tracing,
+)
 from orderlab.models import StubFaults
 
 tracer, trace_provider = setup_tracing("payments-stub")
@@ -47,8 +53,8 @@ async def ready(request: Request):
 
 
 @app.get("/metrics", include_in_schema=False)
-async def metrics():
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+async def metrics(request: Request):
+    return metrics_response(request, "payments-stub")
 
 
 @app.get("/admin/faults", dependencies=[Depends(require_admin)])
@@ -78,8 +84,6 @@ async def charge(payload: Charge, request: Request):
         raise HTTPException(503, "Injected transient dependency failure")
     with tracer.start_as_current_span("payments.commit"):
         async with state.pool.connection() as conn:
-            # Persist declines as well as successful charges. Serialize decisions
-            # before any outcome so a late retry cannot reverse a terminal result.
             await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(payload.order_id),))
             decision = await (await conn.execute(
                 "SELECT amount_cents,rejected FROM payment_decisions WHERE order_id=%s", (payload.order_id,)
@@ -102,7 +106,6 @@ async def charge(payload: Charge, request: Request):
                 "SELECT id,order_id FROM payments WHERE order_id=%s", (payload.order_id,)
             )).fetchone()
     if decision["rejected"]:
-        # Raise only after committing the durable rejection.
         raise HTTPException(402, "Synthetic payment declined")
     if inserted:
         ledger_writes.inc()
