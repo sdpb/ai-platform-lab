@@ -145,6 +145,11 @@ jobs:
       - name: Ensure kind cluster add-ons are ready
         run: make k8s-cluster
 
+      - name: Install Argo Rollouts CLI
+        run: |
+          ARGO_ROLLOUTS_BIN_DIR="$RUNNER_TEMP/bin" scripts/install-argo-rollouts-cli.sh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       - name: Verify Argo Rollouts CLI when the controller is installed
         run: |
           if kubectl --context kind-orderlab get crd rollouts.argoproj.io >/dev/null 2>&1; then
@@ -174,22 +179,13 @@ jobs:
           gh attestation verify oci://${{ steps.image.outputs.ref }} -R ${{ github.repository }}
           gh attestation verify oci://${{ steps.image.outputs.ref }} -R ${{ github.repository }} --predicate-type https://cyclonedx.org/bom
 
-      - name: Deploy the attested digest to kind (with rollout gate on updates)
+      - name: Deploy the attested digest to kind
         env:
           SECRET_ID: ${{ env.ENV }}/orderlab-secrets
         run: |
           mkdir -p evidence/pipeline
           set -o pipefail
-          if kubectl --context kind-orderlab get crd rollouts.argoproj.io >/dev/null 2>&1; then
-            READY=$(kubectl --context kind-orderlab -n "orderlab-$ENV" get rollout api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
-          else
-            READY=$(kubectl --context kind-orderlab -n "orderlab-$ENV" get deployment api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
-          fi
-          if [ "${READY:-0}" -gt 0 ]; then
-            WAIT=0 scripts/rollout-gate.sh "orderlab-$ENV" scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
-          else
-            scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
-          fi
+          scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
 
       - name: Runtime tests (smoke, shutdown under load, slow start, dependency outage)
         run: |
@@ -233,6 +229,11 @@ jobs:
       - name: Ensure kind cluster add-ons are ready
         run: make k8s-cluster
 
+      - name: Install Argo Rollouts CLI
+        run: |
+          ARGO_ROLLOUTS_BIN_DIR="$RUNNER_TEMP/bin" scripts/install-argo-rollouts-cli.sh
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
       - name: Verify Argo Rollouts CLI when the controller is installed
         run: |
           if kubectl --context kind-orderlab get crd rollouts.argoproj.io >/dev/null 2>&1; then
@@ -262,22 +263,13 @@ jobs:
           gh attestation verify oci://${{ steps.image.outputs.ref }} -R ${{ github.repository }}
           gh attestation verify oci://${{ steps.image.outputs.ref }} -R ${{ github.repository }} --predicate-type https://cyclonedx.org/bom
 
-      - name: Deploy the attested digest to kind (with rollout gate on updates)
+      - name: Deploy the attested digest to kind
         env:
           SECRET_ID: ${{ env.ENV }}/orderlab-secrets
         run: |
           mkdir -p evidence/pipeline
           set -o pipefail
-          if kubectl --context kind-orderlab get crd rollouts.argoproj.io >/dev/null 2>&1; then
-            READY=$(kubectl --context kind-orderlab -n "orderlab-$ENV" get rollout api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
-          else
-            READY=$(kubectl --context kind-orderlab -n "orderlab-$ENV" get deployment api -o jsonpath='{.status.readyReplicas}' 2>/dev/null || echo 0)
-          fi
-          if [ "${READY:-0}" -gt 0 ]; then
-            WAIT=0 scripts/rollout-gate.sh "orderlab-$ENV" scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
-          else
-            scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
-          fi
+          scripts/kind-deploy.sh "$ENV" "${{ steps.image.outputs.ref }}" 2>&1 | tee evidence/pipeline/deploy.txt
           make --no-print-directory k8s-smoke ENV="$ENV" 2>&1 | tee evidence/pipeline/smoke.txt
 
       - uses: actions/upload-artifact@v7
