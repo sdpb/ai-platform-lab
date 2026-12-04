@@ -17,3 +17,5 @@ skills-lock.json
 localdocs/
 tfplan
 .deploy.*
+CLAUDE.md
+IMPLEMENTATION_GUIDE.md
