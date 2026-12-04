@@ -3,4 +3,4 @@ providers:
   - name: OrderLab
     type: file
     options:
-      path: /var/lib/grafana/dashboards
+      path: /otel-lgtm/dashboards

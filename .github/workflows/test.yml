@@ -12,7 +12,6 @@ jobs:
         run: python3 scripts/lab.py init
       - name: Build and start
         run: python3 scripts/lab.py up
-      # `lab.py up` builds the api image as orderlab:local; scan that exact image, no second build.
       - name: Trivy image scan
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -25,4 +24,4 @@ jobs:
       - name: Integration and gate tests
         run: python3 scripts/lab.py test
       - name: Alert fixtures
-        run: docker compose run --rm --no-deps -v "$PWD/observability:/rules:ro" --entrypoint promtool prometheus test rules /rules/alerts.test.yml
+        run: docker compose run --rm --no-deps -v "$PWD/observability:/rules:ro" --entrypoint /otel-lgtm/prometheus/promtool lgtm test rules /rules/alerts.test.yml

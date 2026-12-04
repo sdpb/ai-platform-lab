@@ -1,5 +1,6 @@
 """Host-side Docker Compose operations. Requires Python >=3.9, no host pip installs."""
 import argparse
+import base64
 import json
 import secrets
 import subprocess
@@ -30,6 +31,19 @@ def request(url, path, body=None, token=None, method=None, key=None):
         return json.loads(response.read())
 
 
+def poll(check, seconds=40):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            result = check()
+            if result:
+                return result
+        except (OSError, ValueError, KeyError, IndexError):
+            pass
+        time.sleep(1)
+    raise RuntimeError("Live verification timed out")
+
+
 class Lab:
     def __init__(self, envfile):
         self.envfile = envfile.resolve()
@@ -45,6 +59,18 @@ class Lab:
     def sql(self, query, service="db"):
         return self.compose("exec", "-T", service, "psql", "-U", "lab", "-d", "orders", "-At",
                             "-v", "ON_ERROR_STOP=1", "-c", query, capture_output=True, text=True).stdout.strip()
+
+    def grafana(self, path):
+        auth = base64.b64encode(("admin:" + self.env["GRAFANA_PASSWORD"]).encode()).decode()
+        req = urllib.request.Request("http://localhost:" + self.env.get("GRAFANA_PORT", "3000") + path,
+                                     headers={"Authorization": "Basic " + auth, "Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            return json.loads(response.read())
+
+    def trace_services(self, trace_id):
+        found = self.grafana("/api/datasources/proxy/uid/tempo/api/v2/traces/" + trace_id)
+        return sorted({attr["value"]["stringValue"] for batch in found["trace"]["resourceSpans"]
+                       for attr in batch["resource"]["attributes"] if attr["key"] == "service.name"})
 
     def reset_faults(self):
         for url in (self.url, self.stub):
@@ -75,8 +101,6 @@ def backup(lab):
     directory = ROOT / "backups"
     directory.mkdir(exist_ok=True)
     path = directory / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex[:6] + ".dump")
-    # Keep this transaction alive while pg_dump imports its snapshot; fingerprints
-    # and archive then describe exactly the same committed data under active writes.
     process = subprocess.Popen(lab.base + ["exec", "-T", "db", "psql", "-U", "lab", "-d", "orders",
                                "-Atq", "-v", "ON_ERROR_STOP=1"], stdin=subprocess.PIPE,
                                stdout=subprocess.PIPE, text=True, cwd=ROOT)
@@ -120,7 +144,6 @@ def restore(lab, path):
     source = json.loads(lab.sql(SUMMARY_SQL))
     lab.compose("--profile", "recovery", "stop", "restore-api", "restore-payments")
     lab.compose("--profile", "recovery", "up", "-d", "--wait", "restore-db")
-    # Only the disposable restore-db is ever a restore destination.
     with path.open("rb") as stream:
         lab.compose("exec", "-T", "restore-db", "pg_restore", "-U", "lab", "-d", "orders",
                     "--clean", "--if-exists", "--no-owner", "--exit-on-error", stdin=stream)
@@ -178,7 +201,7 @@ def main():
             parser.error("Environment file already exists; it was not overwritten")
         env = read_env(ROOT / ".env.example")
         env["COMPOSE_PROJECT_NAME"] = args.name
-        for key in ("API_PORT", "STUB_PORT", "PROMETHEUS_PORT", "GRAFANA_PORT", "JAEGER_PORT"):
+        for key in ("API_PORT", "STUB_PORT", "PROMETHEUS_PORT", "GRAFANA_PORT"):
             env[key] = str(int(env[key]) + args.offset)
         env["RESTORE_API_PORT"] = str(8100 + args.offset)
         for key in ("POSTGRES_PASSWORD", "LAB_ADMIN_TOKEN", "GRAFANA_PASSWORD"):

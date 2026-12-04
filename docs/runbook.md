@@ -4,7 +4,7 @@
 
 1. Record start time, environment, changed image/configuration, affected endpoint, and whether data correctness may be affected.
 2. Check `python3 scripts/lab.py status`, `/health/live`, and `/health/ready`.
-3. Inspect `docker compose logs --since 10m api payments`. Use the response's `X-Trace-ID` to locate the same request in Jaeger.
+3. Inspect `docker compose logs --since 10m api payments`. Use the response's `X-Trace-ID` in Grafana Explore: Tempo for the trace, Loki `{service_name="orders-api"} | trace_id="<id>"` for its logs, and latency exemplars for the bucket it landed in.
 4. Open the Grafana dashboard: compare traffic, p95, error ratio, and dependency attempts. Inspect Prometheus targets before concluding missing metrics mean zero errors.
 5. Send a short exercise update: impact, evidence so far, current mitigation, next update time. Avoid claiming a cause before testing it.
 
