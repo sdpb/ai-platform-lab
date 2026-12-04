@@ -125,7 +125,7 @@ jobs:
           output: sbom.cdx.json
 
       - name: Attest SBOM
-        uses: actions/attest-sbom@v4
+        uses: actions/attest@v4
         with:
           subject-name: ${{ steps.login-ecr.outputs.registry }}/${{ vars.ECR_REPOSITORY }}
           subject-digest: ${{ steps.build-image.outputs.digest }}
