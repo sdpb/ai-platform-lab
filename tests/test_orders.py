@@ -98,7 +98,7 @@ async def test_exhausted_dependency_recovers_same_pending_order(client):
     assert row[1] == "pending"
     assert counts(row[0]) == 0
     state = (await client.get(STUB + "/admin/faults", headers={"X-Lab-Token": TOKEN})).json()
-    assert state["fail_next"] == 97  # retry budget is three attempts
+    assert state["fail_next"] == 97
     await faults(client, STUB)
     recovered = await submit(client, key)
     assert recovered.status_code == 201
@@ -163,15 +163,12 @@ async def test_fault_controls_require_token_and_validate_bounds(client):
 async def test_expanded_schema_backfill_keeps_v1_compatible(client):
     response = await submit(client)
     order_id = response.json()["id"]
-    # Warm prepared statements before changing the table shape. SELECT * breaks
-    # this contract even when the added column is nullable.
     for _ in range(50):
         assert (await client.get(API + "/orders/" + order_id)).status_code == 200
     with psycopg.connect(os.environ["DATABASE_URL"]) as conn:
         conn.execute(Path("db/migrations/002_expand.sql").read_text())
         conn.execute(Path("db/migrations/003_backfill.sql").read_text())
         conn.execute(Path("db/migrations/003_backfill.sql").read_text())
-        # Emulate a new writer's added field; old API must still read the row.
         conn.execute("UPDATE orders SET currency='EUR' WHERE id=%s", (order_id,))
     assert (await client.get(API + "/orders/" + order_id)).status_code == 200
     assert (await submit(client)).status_code == 201
@@ -207,7 +204,6 @@ async def test_v1_and_v2_coexist_on_expanded_schema(client, monkeypatch):
             assert v1_created.status_code == 201
             v1_id = v1_created.json()["id"]
     monkeypatch.delenv("SCHEMA_CONTRACT", raising=False)
-    # v2 reads a row inserted by v1 (currency IS NULL) with a safe default before backfill runs.
     v2_read = await client.get(API + "/orders/" + v1_id)
     assert v2_read.status_code == 200
     assert v2_read.json()["currency"] == "USD"
@@ -222,3 +218,13 @@ async def test_metrics_use_route_templates_not_order_ids(client):
     metrics = (await client.get(API + "/metrics")).text
     assert 'route="/orders/{order_id}"' in metrics
     assert order["id"] not in metrics
+
+
+async def test_openmetrics_links_latency_to_the_request_trace(client):
+    trace_id = (await submit(client)).headers["x-trace-id"]
+    metrics = (await client.get(API + "/metrics", headers={
+        "Accept": "application/openmetrics-text; version=1.0.0",
+    })).text
+    assert f'trace_id="{trace_id}"' in metrics
+    assert 'route="/orders",service="orders-api",status_class="2xx"' in metrics
+    assert 'orderlab_db_pool_connections{service="orders-api",state="max"} 8.0' in metrics

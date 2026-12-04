@@ -9,12 +9,19 @@ import httpx
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from opentelemetry import propagate, trace
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, generate_latest
+from prometheus_client import Counter
 from psycopg_pool import PoolTimeout
 
-from orderlab.common import install_telemetry, log, pool_from_env, require_admin, setup_tracing
+from orderlab.common import (
+    install_telemetry,
+    log,
+    metrics_response,
+    pool_from_env,
+    require_admin,
+    setup_tracing,
+)
 from orderlab.models import APIFaults, OrderRequest
 
 tracer, trace_provider = setup_tracing("orders-api")
@@ -87,8 +94,8 @@ async def version():
 
 
 @app.get("/metrics", include_in_schema=False)
-async def metrics():
-    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
+async def metrics(request: Request):
+    return metrics_response(request, "orders-api")
 
 
 @app.get("/admin/faults", dependencies=[Depends(require_admin)])
@@ -110,8 +117,6 @@ async def pool_stats(request: Request):
 
 
 async def charge(request, order):
-    # Retries occur in this one layer only. The downstream uses order.id as its
-    # durable idempotency key, including when a reply is lost after commit.
     attempts = max(1, min(int(os.getenv("DEPENDENCY_ATTEMPTS", "3")), 8))
     for attempt in range(attempts):
         with tracer.start_as_current_span("payments.charge", kind=trace.SpanKind.CLIENT) as span:
@@ -150,8 +155,6 @@ async def create_order(payload: OrderRequest, request: Request,
     if faults.fail_every and request.app.state.order_calls % faults.fail_every == 0:
         raise HTTPException(503, "Injected release regression")
     pool = request.app.state.pool
-    # Commit the intent before performing an external side effect. Even if the
-    # second transaction rolls back, a subsequent retry uses the same order ID.
     cols = internal_columns()
     async with pool.connection() as conn:
         if schema_contract() == "v2":
@@ -176,8 +179,6 @@ async def create_order(payload: OrderRequest, request: Request,
             )
     replayed = False
     with tracer.start_as_current_span("orders.confirm"):
-        # Per-order row lock serializes concurrent retries. Deliberately bounded
-        # synchronous orchestration: pool contention is a lab exercise.
         async with pool.connection() as conn:
             row = await (await conn.execute(
                 f"SELECT {cols} FROM orders WHERE idempotency_key=%s FOR UPDATE", (idempotency_key,)
@@ -195,8 +196,6 @@ async def create_order(payload: OrderRequest, request: Request,
                 )).fetchone()
             else:
                 replayed = True
-    # The write is committed before delaying the response. Retrying the same
-    # key after a client timeout cannot create a second order/payment.
     if faults.response_delay_after_commit_ms:
         await asyncio.sleep(faults.response_delay_after_commit_ms / 1000)
     return JSONResponse(jsonable_encoder(public_order(row)), status_code=200 if replayed else 201,
@@ -206,7 +205,6 @@ async def create_order(payload: OrderRequest, request: Request,
 def public_order(row):
     out = {k: v for k, v in row.items() if k not in ("request_hash", "idempotency_key", "currency")}
     if schema_contract() == "v2":
-        # Rows inserted by v1 pods before backfill have currency=NULL; normalize on read.
         out["currency"] = row.get("currency") or "USD"
     return out
 
