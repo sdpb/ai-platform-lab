@@ -5,19 +5,6 @@ groups:
         expr: sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[5m]))
       - record: orders:errors:ratio5m
         expr: (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[5m])) or vector(0)) / orders:requests:rate5m
-      - alert: OrdersFastBurn
-        expr: |
-          (
-            (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[1h])) / sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[1h]))) > 0.0144
-          ) and (
-            orders:errors:ratio5m > 0.0144
-          ) and (
-            sum(increase(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[1h])) >= 1000
-          )
-        for: 1m
-        labels: {severity: page}
-        annotations:
-          summary: Orders are consuming the error budget rapidly
       - alert: OrdersTelemetryMissing
         expr: up{job="orders"} == 0 or absent(up{job="orders"})
         for: 1m
@@ -36,3 +23,83 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Order request metrics are absent; SLO status is unknown
+
+  - name: orders-slo-sli
+    rules:
+      - record: orders:availability_errors:ratio_rate5m
+        expr: (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[5m])) or vector(0)) / sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[5m]))
+      - record: orders:availability_errors:ratio_rate30m
+        expr: (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[30m])) or vector(0)) / sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[30m]))
+      - record: orders:availability_errors:ratio_rate1h
+        expr: (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[1h])) or vector(0)) / sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[1h]))
+      - record: orders:availability_errors:ratio_rate6h
+        expr: (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[6h])) or vector(0)) / sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[6h]))
+      - record: orders:availability_errors:ratio_rate3d
+        expr: (sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"5.."}[3d])) or vector(0)) / sum(rate(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[3d]))
+      - record: orders:latency_slow:ratio_rate5m
+        expr: 1 - sum(rate(orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}[5m])) / sum(rate(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[5m]))
+      - record: orders:latency_slow:ratio_rate30m
+        expr: 1 - sum(rate(orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}[30m])) / sum(rate(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[30m]))
+      - record: orders:latency_slow:ratio_rate1h
+        expr: 1 - sum(rate(orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}[1h])) / sum(rate(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[1h]))
+      - record: orders:latency_slow:ratio_rate6h
+        expr: 1 - sum(rate(orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}[6h])) / sum(rate(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[6h]))
+      - record: orders:latency_slow:ratio_rate3d
+        expr: 1 - sum(rate(orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}[3d])) / sum(rate(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[3d]))
+
+  - name: orders-slo-burn
+    rules:
+      - alert: OrdersFastBurn
+        expr: |
+          orders:availability_errors:ratio_rate1h > 14.4 * 0.001
+          and orders:availability_errors:ratio_rate5m > 14.4 * 0.001
+          and sum(increase(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[1h])) >= 1000
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: Orders are consuming the error budget rapidly
+      - alert: OrdersSlowBurn
+        expr: |
+          orders:availability_errors:ratio_rate6h > 6 * 0.001
+          and orders:availability_errors:ratio_rate30m > 6 * 0.001
+          and sum(increase(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[6h])) >= 1000
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: Orders will exhaust 5% of the 30-day error budget within 6 hours
+      - alert: OrdersBudgetBurnTicket
+        expr: |
+          orders:availability_errors:ratio_rate3d > 0.001
+          and orders:availability_errors:ratio_rate6h > 0.001
+          and sum(increase(orderlab_requests_total{service="orders-api",route="/orders",method="POST",status=~"2..|5.."}[3d])) >= 1000
+        for: 1m
+        labels: {severity: ticket}
+        annotations:
+          summary: Orders error rate is above the 99.9% SLO over three days
+      - alert: OrdersLatencyFastBurn
+        expr: |
+          orders:latency_slow:ratio_rate1h > 14.4 * 0.01
+          and orders:latency_slow:ratio_rate5m > 14.4 * 0.01
+          and sum(increase(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[1h])) >= 1000
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: Successful orders slower than 400 ms are consuming the latency budget rapidly
+      - alert: OrdersLatencySlowBurn
+        expr: |
+          orders:latency_slow:ratio_rate6h > 6 * 0.01
+          and orders:latency_slow:ratio_rate30m > 6 * 0.01
+          and sum(increase(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[6h])) >= 1000
+        for: 1m
+        labels: {severity: page}
+        annotations:
+          summary: Successful orders slower than 400 ms will exhaust 5% of the latency budget within 6 hours
+      - alert: OrdersLatencyBudgetTicket
+        expr: |
+          orders:latency_slow:ratio_rate3d > 0.01
+          and orders:latency_slow:ratio_rate6h > 0.01
+          and sum(increase(orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}[3d])) >= 1000
+        for: 1m
+        labels: {severity: ticket}
+        annotations:
+          summary: More than 1% of successful orders exceeded 400 ms over three days

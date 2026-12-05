@@ -191,7 +191,8 @@ def main():
     fault = commands.add_parser("fault")
     fault.add_argument("service", choices=["api", "payments"])
     fault.add_argument("settings", help='JSON, e.g. {"latency_ms":800}')
-    commands.add_parser("backup")
+    scheduled = commands.add_parser("backup")
+    scheduled.add_argument("--every", type=int, default=0, help="seconds between backups; 0 runs once")
     rec = commands.add_parser("restore")
     rec.add_argument("archive", type=Path)
     commands.add_parser("status")
@@ -236,7 +237,11 @@ def main():
         print(request(lab.url if args.service == "api" else lab.stub, "/admin/faults",
                       json.loads(args.settings), lab.env["LAB_ADMIN_TOKEN"], "PUT"))
     elif args.command == "backup":
-        print(backup(lab))
+        while True:
+            print(backup(lab), flush=True)
+            if not args.every:
+                break
+            time.sleep(args.every)
     elif args.command == "restore":
         result = restore(lab, args.archive.resolve())
         print(json.dumps(result, indent=2))

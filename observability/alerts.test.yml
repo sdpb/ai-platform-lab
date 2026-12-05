@@ -76,3 +76,65 @@ tests:
           - exp_labels: {severity: warning, service: orders-api, route: /orders, method: POST}
             exp_annotations:
               summary: Order request metrics are absent; SLO status is unknown
+  - name: sustained 0.8 percent errors page through the slow burn only
+    interval: 1m
+    input_series:
+      - series: 'orderlab_requests_total{service="orders-api",route="/orders",method="POST",status="201"}'
+        values: '0+992x400'
+      - series: 'orderlab_requests_total{service="orders-api",route="/orders",method="POST",status="503"}'
+        values: '0+8x400'
+    alert_rule_test:
+      - eval_time: 390m
+        alertname: OrdersFastBurn
+        exp_alerts: []
+      - eval_time: 390m
+        alertname: OrdersSlowBurn
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Orders will exhaust 5% of the 30-day error budget within 6 hours
+  - name: three days at 0.3 percent errors opens a ticket without paging
+    interval: 1m
+    input_series:
+      - series: 'orderlab_requests_total{service="orders-api",route="/orders",method="POST",status="201"}'
+        values: '0+997x4400'
+      - series: 'orderlab_requests_total{service="orders-api",route="/orders",method="POST",status="503"}'
+        values: '0+3x4400'
+    alert_rule_test:
+      - eval_time: 4330m
+        alertname: OrdersSlowBurn
+        exp_alerts: []
+      - eval_time: 4330m
+        alertname: OrdersBudgetBurnTicket
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: Orders error rate is above the 99.9% SLO over three days
+  - name: twenty percent slow successful orders page the latency fast burn
+    interval: 1m
+    input_series:
+      - series: 'orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}'
+        values: '0+800x120'
+      - series: 'orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}'
+        values: '0+1000x120'
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: OrdersLatencyFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Successful orders slower than 400 ms are consuming the latency budget rapidly
+  - name: fast successful orders keep every latency alert quiet
+    interval: 1m
+    input_series:
+      - series: 'orderlab_request_duration_seconds_bucket{service="orders-api",route="/orders",status_class="2xx",le="0.4"}'
+        values: '0+999x480'
+      - series: 'orderlab_request_duration_seconds_count{service="orders-api",route="/orders",status_class="2xx"}'
+        values: '0+1000x480'
+    alert_rule_test:
+      - eval_time: 420m
+        alertname: OrdersLatencyFastBurn
+        exp_alerts: []
+      - eval_time: 420m
+        alertname: OrdersLatencySlowBurn
+        exp_alerts: []
