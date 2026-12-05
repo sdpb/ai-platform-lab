@@ -27,7 +27,7 @@ Fault inspection uses the generated token. The CLI can reset both services safel
 - Confirm the expected image/version is running.
 - Run a fresh business operation and a same-key replay.
 - Verify latency/error behavior under comparable load.
-- For data recovery, use `lab.py backup` and `lab.py restore <archive>`; inspect hashes and measured targets, not merely the presence of a dump file.
+- For data recovery, keep `make backup-schedule` running, then `lab.py restore <newest archive>`; `make dr-drill` rehearses the worst case; inspect hashes and measured targets, not merely the presence of a dump file.
 
 Do not drop/recreate the main volume as an incident shortcut. The restore drill has a separate target and port specifically to preserve source evidence.
 

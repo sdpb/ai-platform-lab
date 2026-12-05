@@ -138,7 +138,7 @@ python3 scripts/verify.py
 
 `test` checks persistence, concurrent duplicates, payload conflicts, timeout after payment commit, lost API responses, retry exhaustion/recovery, declines, readiness, admin controls, migration compatibility, route labels, and release-gate logic. Run it against an idle lab: tests deliberately change fault settings and apply additive migrations.
 
-`verify.py` runs lint, the integration/gate tests, six Prometheus alert scenarios, live trace/metric/dashboard checks, an API restart/persistence check, and an isolated restore with a known post-backup transaction. Evidence lands in `evidence/verification.json`, `evidence/restore.json`, and log files. It exits nonzero on a failed check. Recovery targets are 15 minutes RTO and 5 minutes snapshot-age RPO for this lab only.
+`verify.py` runs lint, the integration/gate tests, ten Prometheus alert scenarios, live trace/metric/dashboard checks, an API restart/persistence check, and an isolated restore with a known post-backup transaction. Evidence lands in `evidence/verification.json`, `evidence/restore.json`, and log files. It exits nonzero on a failed check. Recovery targets are 15 minutes RTO and 5 minutes snapshot-age RPO for this lab only.
 
 ## Faults and experiments
 
@@ -203,7 +203,11 @@ Staging uses port 9000 for the API, 9001 for the stub, 4000 for Grafana, 10090 f
 ```sh
 python3 scripts/lab.py backup
 python3 scripts/lab.py restore backups/<archive-name>.dump
+make backup-schedule
+make dr-drill
 ```
+
+`make backup-schedule` takes a backup every 240 seconds until stopped, which bounds snapshot-age RPO under the 300-second target. `make dr-drill` replays the worst case of that schedule: one backup, an order written every second for 240 seconds, then a timed restore. It writes `evidence/week5-slo-dr/restore-drill.json` and fails unless every order written after the backup is reported lost and both RTO and RPO targets are met.
 
 Use the actual archive path printed by `backup`. An exported PostgreSQL snapshot keeps the dump and row-level verification manifest consistent even if requests are in flight. The manifest includes archive SHA-256, row counts/hashes, snapshot time, and order IDs. Archives contain synthetic application data and stay out of Git.
 
