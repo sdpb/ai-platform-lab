@@ -235,7 +235,7 @@ AWS access uses GitHub OIDC only; there are no long-lived keys. The release work
 
 ## Docs
 
-- [Decision records](docs/adr/): [ADR-000](docs/adr/000-release-strategy.md) release path, [ADR-001](docs/adr/001-iac-and-environment-strategy.md) IaC and environments, [ADR-002](docs/adr/002-runtime-and-capacity.md) runtime and capacity, [ADR-003](docs/adr/003-release-strategy-and-resilience.md) release strategy and resilience.
+- [Decision records](docs/adr/): [ADR-000](docs/adr/000-release-strategy.md) release path, [ADR-001](docs/adr/001-iac-and-environment-strategy.md) IaC and environments, [ADR-002](docs/adr/002-runtime-and-capacity.md) runtime and capacity, [ADR-003](docs/adr/003-release-strategy-and-resilience.md) release strategy and resilience, [ADR-004](docs/adr/004-observability-slos-and-recovery.md) observability, SLOs and recovery.
 - [Runbook](docs/runbook.md): incident roles, status updates, triage, mitigation, recovery, and escalation.
 - [Postmortem template](docs/incidents/postmortem-template.md): blameless review with at least three prevention actions.
 - [Architecture and limits](docs/architecture.md): transaction boundaries and operational trade-offs.
