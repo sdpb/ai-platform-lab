@@ -1,4 +1,4 @@
-.PHONY: init up down test verify trace-slow backup-schedule dr-drill load reset-faults tf-fmt tf-validate tf-test
+.PHONY: init up down test verify trace-slow backup-schedule dr-drill incident load reset-faults tf-fmt tf-validate tf-test
 init:
 	python3 scripts/lab.py init
 up:
@@ -15,6 +15,8 @@ backup-schedule:
 	python3 scripts/lab.py backup --every 240
 dr-drill:
 	python3 scripts/dr_drill.py
+incident:
+	python3 scripts/incident.py start
 load:
 	python3 scripts/load.py --output evidence/baseline.json
 reset-faults:
