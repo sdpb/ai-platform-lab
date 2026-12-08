@@ -1,0 +1,42 @@
+groups:
+  - name: checkout-service-impact
+    rules:
+      - record: checkout:requests:rate5m
+        expr: sum(rate(http_requests_total{job="checkout",code=~"2..|5.."}[5m]))
+      - record: checkout:errors:ratio_rate5m
+        expr: (sum(rate(http_requests_total{job="checkout",code=~"5.."}[5m])) or vector(0)) / checkout:requests:rate5m
+      - record: checkout:errors:ratio_rate30m
+        expr: (sum(rate(http_requests_total{job="checkout",code=~"5.."}[30m])) or vector(0)) / sum(rate(http_requests_total{job="checkout",code=~"2..|5.."}[30m]))
+      - record: checkout:errors:ratio_rate1h
+        expr: (sum(rate(http_requests_total{job="checkout",code=~"5.."}[1h])) or vector(0)) / sum(rate(http_requests_total{job="checkout",code=~"2..|5.."}[1h]))
+      - record: checkout:errors:ratio_rate6h
+        expr: (sum(rate(http_requests_total{job="checkout",code=~"5.."}[6h])) or vector(0)) / sum(rate(http_requests_total{job="checkout",code=~"2..|5.."}[6h]))
+      - record: checkout:errors:ratio_rate3d
+        expr: (sum(rate(http_requests_total{job="checkout",code=~"5.."}[3d])) or vector(0)) / sum(rate(http_requests_total{job="checkout",code=~"2..|5.."}[3d]))
+      - alert: CheckoutFastBurn
+        expr: checkout:errors:ratio_rate1h > 14.4 * 0.001 and checkout:errors:ratio_rate5m > 14.4 * 0.001 and sum(increase(http_requests_total{job="checkout",code=~"2..|5.."}[1h])) >= 1000
+        labels: {severity: page}
+        annotations:
+          summary: Checkout is consuming its error budget rapidly
+      - alert: CheckoutSlowBurn
+        expr: checkout:errors:ratio_rate6h > 6 * 0.001 and checkout:errors:ratio_rate30m > 6 * 0.001 and sum(increase(http_requests_total{job="checkout",code=~"2..|5.."}[6h])) >= 1000
+        labels: {severity: page}
+        annotations:
+          summary: Checkout is consuming 5% of its 30-day budget within 6 hours
+      - alert: CheckoutBudgetBurnTicket
+        expr: checkout:errors:ratio_rate3d > 0.001 and checkout:errors:ratio_rate6h > 0.001 and sum(increase(http_requests_total{job="checkout",code=~"2..|5.."}[3d])) >= 1000
+        labels: {severity: ticket}
+        annotations:
+          summary: Checkout is consuming 10% of its 30-day budget within 3 days
+  - name: checkout-telemetry-health
+    rules:
+      - alert: CheckoutLowTraffic
+        expr: sum(increase(http_requests_total{job="checkout",code=~"2..|5.."}[1h])) < 1000 and max(up{job="checkout"}) == 1
+        labels: {severity: info}
+        annotations:
+          summary: Too few requests to evaluate checkout SLO confidently
+      - alert: CheckoutTelemetryAbsent
+        expr: up{job="checkout"} == 0 or absent_over_time(up{job="checkout"}[5m])
+        labels: {severity: warning}
+        annotations:
+          summary: Checkout telemetry is absent; SLO status is unknown
