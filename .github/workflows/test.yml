@@ -26,3 +26,7 @@ jobs:
         run: python3 scripts/lab.py test
       - name: Alert fixtures
         run: docker compose run --rm --no-deps -v "$PWD/observability:/rules:ro" --entrypoint /otel-lgtm/prometheus/promtool lgtm test rules /rules/alerts.test.yml
+      - name: Mission SLO alert rules
+        run: |
+          docker run --rm -v "$PWD/missions/week-05:/m:ro" --entrypoint promtool prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 check rules /m/slo_rules.yml
+          docker run --rm -v "$PWD/missions/week-05:/m:ro" --entrypoint promtool prom/prometheus:v3.5.0@sha256:63805ebb8d2b3920190daf1cb14a60871b16fd38bed42b857a3182bc621f4996 test rules /m/slo_rules_test.yml
