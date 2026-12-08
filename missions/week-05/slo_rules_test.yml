@@ -1,0 +1,121 @@
+rule_files: [slo_rules.yml]
+evaluation_interval: 1m
+tests:
+  - name: normal-traffic-within-budget
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+1000x4320'
+      - series: 'up{job="checkout",instance="checkout:8080"}'
+        values: '1+0x4320'
+    alert_rule_test:
+      - eval_time: 3d
+        alertname: CheckoutFastBurn
+        exp_alerts: []
+      - eval_time: 3d
+        alertname: CheckoutSlowBurn
+        exp_alerts: []
+      - eval_time: 3d
+        alertname: CheckoutBudgetBurnTicket
+        exp_alerts: []
+      - eval_time: 3d
+        alertname: CheckoutLowTraffic
+        exp_alerts: []
+      - eval_time: 3d
+        alertname: CheckoutTelemetryAbsent
+        exp_alerts: []
+  - name: sustained-failure-fires-burn-tiers
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+980x4320'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0+20x4320'
+      - series: 'up{job="checkout",instance="checkout:8080"}'
+        values: '1+0x4320'
+    alert_rule_test:
+      - eval_time: 3d
+        alertname: CheckoutFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Checkout is consuming its error budget rapidly
+      - eval_time: 3d
+        alertname: CheckoutSlowBurn
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Checkout is consuming 5% of its 30-day budget within 6 hours
+      - eval_time: 3d
+        alertname: CheckoutBudgetBurnTicket
+        exp_alerts:
+          - exp_labels: {severity: ticket}
+            exp_annotations:
+              summary: Checkout is consuming 10% of its 30-day budget within 3 days
+  - name: short-spike-clears-after-five-minute-window
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+1000x4320 4320000 4321000+1000x10'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0x4320 1000 1000+0x10'
+      - series: 'up{job="checkout",instance="checkout:8080"}'
+        values: '1+0x4331'
+    alert_rule_test:
+      - eval_time: 4322m
+        alertname: CheckoutFastBurn
+        exp_alerts:
+          - exp_labels: {severity: page}
+            exp_annotations:
+              summary: Checkout is consuming its error budget rapidly
+      - eval_time: 4327m
+        alertname: CheckoutFastBurn
+        exp_alerts: []
+  - name: low-traffic-suppresses-burn-pages
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+1x60'
+      - series: 'http_requests_total{job="checkout",code="503"}'
+        values: '0+1x60'
+      - series: 'up{job="checkout",instance="checkout:8080"}'
+        values: '1+0x60'
+    alert_rule_test:
+      - eval_time: 60m
+        alertname: CheckoutFastBurn
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CheckoutSlowBurn
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CheckoutBudgetBurnTicket
+        exp_alerts: []
+      - eval_time: 60m
+        alertname: CheckoutLowTraffic
+        exp_alerts:
+          - exp_labels: {severity: info}
+            exp_annotations:
+              summary: Too few requests to evaluate checkout SLO confidently
+  - name: stopped-series-raise-telemetry-alert
+    interval: 1m
+    input_series:
+      - series: 'http_requests_total{job="checkout",code="200"}'
+        values: '0+1000x5 stale _x10'
+      - series: 'up{job="checkout",instance="checkout:8080"}'
+        values: '1+0x5 stale _x10'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: CheckoutTelemetryAbsent
+        exp_alerts:
+          - exp_labels: {severity: warning, job: checkout}
+            exp_annotations:
+              summary: Checkout telemetry is absent; SLO status is unknown
+      - eval_time: 12m
+        alertname: CheckoutFastBurn
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: CheckoutSlowBurn
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: CheckoutBudgetBurnTicket
+        exp_alerts: []
