@@ -11,9 +11,10 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from opentelemetry import propagate, trace
-from prometheus_client import Counter
+from prometheus_client import Counter, Gauge
 from psycopg_pool import PoolTimeout
 
+from orderlab.circuit_breaker import CircuitBreaker
 from orderlab.common import (
     install_telemetry,
     log,
@@ -26,6 +27,11 @@ from orderlab.models import APIFaults, OrderRequest
 
 tracer, trace_provider = setup_tracing("orders-api")
 dependency_calls = Counter("orderlab_dependency_attempts_total", "Payment HTTP attempts", ["outcome"])
+breaker_state = Gauge("orderlab_breaker_state", "Payment breaker state", ["state"])
+breaker_transitions = Counter("orderlab_breaker_transitions_total", "Payment breaker state transitions",
+                              ["from_state", "to_state"])
+breaker_rejections = Counter("orderlab_breaker_rejections_total", "Payment requests shed while breaker is open")
+BREAKER_STATES = ("closed", "open", "half_open")
 BASE_ORDER_COLUMNS = "id, customer_id, sku, quantity, unit_price_cents, total_cents, status, payment_id, created_at, updated_at"
 
 
@@ -50,6 +56,9 @@ async def lifespan(app):
         base_url=os.getenv("PAYMENTS_URL", "http://payments:8000"),
         timeout=float(os.getenv("DEPENDENCY_TIMEOUT", ".4")),
     )
+    app.state.breaker = CircuitBreaker()
+    for state in BREAKER_STATES:
+        breaker_state.labels(state).set(float(state == "closed"))
     app.state.faults = APIFaults(
         fail_every=int(os.getenv("INITIAL_FAIL_EVERY", "0")),
         latency_ms=int(os.getenv("INITIAL_LATENCY_MS", "0")),
@@ -119,6 +128,11 @@ async def pool_stats(request: Request):
 async def charge(request, order):
     attempts = max(1, min(int(os.getenv("DEPENDENCY_ATTEMPTS", "3")), 8))
     for attempt in range(attempts):
+        token, transition = await request.app.state.breaker.before_call()
+        publish_breaker_transition(transition)
+        if token is None:
+            breaker_rejections.inc()
+            raise HTTPException(503, "Payment dependency unavailable; retry with the same Idempotency-Key")
         with tracer.start_as_current_span("payments.charge", kind=trace.SpanKind.CLIENT) as span:
             span.set_attribute("retry.attempt", attempt + 1)
             headers = {}
@@ -129,18 +143,36 @@ async def charge(request, order):
                 })
                 dependency_calls.labels(str(response.status_code)).inc()
                 if response.status_code == 402:
+                    publish_breaker_transition(await request.app.state.breaker.record_success(token))
                     return None
                 if response.status_code == 409:
+                    publish_breaker_transition(await request.app.state.breaker.record_success(token))
                     raise HTTPException(409, "Payment idempotency conflict")
-                if response.status_code < 500 and response.status_code != 429:
+                if response.status_code == 429 or response.status_code >= 500:
+                    publish_breaker_transition(await request.app.state.breaker.record_failure(token))
+                    span.set_status(trace.StatusCode.ERROR)
+                elif 400 <= response.status_code < 500:
+                    publish_breaker_transition(await request.app.state.breaker.record_success(token))
+                    raise HTTPException(response.status_code, "Payment dependency returned a client error")
+                else:
+                    publish_breaker_transition(await request.app.state.breaker.record_success(token))
                     response.raise_for_status()
                     return response.json()["id"]
             except (httpx.TimeoutException, httpx.NetworkError) as exc:
                 dependency_calls.labels(type(exc).__name__).inc()
                 span.set_status(trace.StatusCode.ERROR)
+                publish_breaker_transition(await request.app.state.breaker.record_failure(token))
             if attempt + 1 < attempts:
                 await asyncio.sleep(random.uniform(0, min(.05 * 2**attempt, .4)))
     raise HTTPException(503, "Payment dependency unavailable; retry with the same Idempotency-Key")
+
+
+def publish_breaker_transition(transition):
+    if transition:
+        previous, current = transition
+        breaker_state.labels(previous).set(0)
+        breaker_state.labels(current).set(1)
+        breaker_transitions.labels(previous, current).inc()
 
 
 @app.post("/orders", status_code=201)
