@@ -38,6 +38,15 @@ def counts(order_id):
         return conn.execute("SELECT count(*) FROM payments WHERE order_id=%s", (order_id,)).fetchone()[0]
 
 
+def metric_value(metrics, prefix):
+    return sum(float(line.split()[-1]) for line in metrics.splitlines()
+               if line.startswith(prefix) and not line.startswith("#"))
+
+
+def breaker_state(metrics, state):
+    return metric_value(metrics, f'orderlab_breaker_state{{state="{state}"}}')
+
+
 async def test_order_persists_and_has_correlated_trace(client):
     result = await submit(client)
     assert result.status_code == 201, result.text
@@ -100,10 +109,78 @@ async def test_exhausted_dependency_recovers_same_pending_order(client):
     state = (await client.get(STUB + "/admin/faults", headers={"X-Lab-Token": TOKEN})).json()
     assert state["fail_next"] == 97
     await faults(client, STUB)
+    await asyncio.sleep(1.05)
     recovered = await submit(client, key)
     assert recovered.status_code == 201
     assert recovered.json()["id"] == str(row[0])
     assert counts(row[0]) == 1
+
+
+async def test_slow_dependency_opens_breaker_sheds_requests_and_recovers(client):
+    key = uuid.uuid4().hex
+    await faults(client, STUB, latency_ms=450)
+    failed = await submit(client, key)
+    assert failed.status_code == 503
+    assert failed.json()["detail"] == "Payment dependency unavailable; retry with the same Idempotency-Key"
+    metrics = (await client.get(API + "/metrics")).text
+    assert breaker_state(metrics, "open") == 1
+    assert breaker_state(metrics, "closed") == 0
+    attempts = metric_value(metrics, "orderlab_dependency_attempts_total{")
+    rejections = metric_value(metrics, "orderlab_breaker_rejections_total")
+
+    rejected = await submit(client)
+    assert rejected.status_code == 503
+    assert rejected.json()["detail"] == "Payment dependency unavailable; retry with the same Idempotency-Key"
+    metrics = (await client.get(API + "/metrics")).text
+    assert metric_value(metrics, "orderlab_dependency_attempts_total{") == attempts
+    assert metric_value(metrics, "orderlab_breaker_rejections_total") == rejections + 1
+
+    await faults(client, STUB)
+    await asyncio.sleep(1.05)
+    recovered = await submit(client, key)
+    assert recovered.status_code == 201, recovered.text
+    metrics = (await client.get(API + "/metrics")).text
+    assert breaker_state(metrics, "closed") == 1
+    assert breaker_state(metrics, "open") == 0
+    assert breaker_state(metrics, "half_open") == 0
+
+
+@pytest.mark.parametrize("status_code", [400, 404, 409, 422])
+async def test_payment_client_errors_do_not_trip_breaker_and_remain_visible(client, status_code):
+    key = uuid.uuid4().hex
+    await faults(client, STUB, response_status=status_code)
+    rejected = await submit(client, key)
+    assert rejected.status_code == status_code
+    expected_detail = "Payment idempotency conflict" if status_code == 409 else \
+        "Payment dependency returned a client error"
+    assert rejected.json()["detail"] == expected_detail
+    metrics = (await client.get(API + "/metrics")).text
+    assert breaker_state(metrics, "closed") == 1
+    assert breaker_state(metrics, "open") == 0
+    rejections = metric_value(metrics, "orderlab_breaker_rejections_total")
+
+    await faults(client, STUB)
+    recovered = await submit(client, key)
+    assert recovered.status_code == 201, recovered.text
+    metrics = (await client.get(API + "/metrics")).text
+    assert metric_value(metrics, "orderlab_breaker_rejections_total") == rejections
+
+
+async def test_payment_rate_limit_trips_breaker_and_recovers_after_probe(client):
+    key = uuid.uuid4().hex
+    await faults(client, STUB, response_status=429)
+    exhausted = await submit(client, key)
+    assert exhausted.status_code == 503
+    metrics = (await client.get(API + "/metrics")).text
+    assert breaker_state(metrics, "open") == 1
+
+    await faults(client, STUB)
+    await asyncio.sleep(1.05)
+    recovered = await submit(client, key)
+    assert recovered.status_code == 201, recovered.text
+    metrics = (await client.get(API + "/metrics")).text
+    assert breaker_state(metrics, "closed") == 1
+    assert breaker_state(metrics, "open") == 0
 
 
 async def test_decline_is_terminal_and_not_retried(client):
@@ -115,6 +192,9 @@ async def test_decline_is_terminal_and_not_retried(client):
     await faults(client, STUB)
     assert (await submit(client, key)).json()["status"] == "rejected"
     assert counts(declined.json()["id"]) == 0
+    metrics = (await client.get(API + "/metrics")).text
+    assert breaker_state(metrics, "closed") == 1
+    assert breaker_state(metrics, "open") == 0
 
 
 async def test_payment_decision_survives_fault_change(client):

@@ -29,3 +29,4 @@ class StubFaults(BaseModel):
     fail_every: int = Field(default=0, ge=0, le=1000)
     timeout_after_commit_ms: int = Field(default=0, ge=0, le=5000)
     decline: bool = False
+    response_status: int | None = Field(default=None, ge=400, le=499)

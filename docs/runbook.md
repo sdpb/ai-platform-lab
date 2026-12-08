@@ -41,6 +41,7 @@ The first update states impact and next update time even when the cause is unkno
 | Errors | `orders:availability_errors:ratio_rate5m` and the `OrdersFastBurn` / `OrdersSlowBurn` alerts |
 | Latency | `histogram_quantile(0.95, sum by (le) (rate(orderlab_request_duration_seconds_bucket{route="/orders"}[1m])))` |
 | Dependency attempts | `sum by (outcome) (rate(orderlab_dependency_attempts_total[1m]))`; attempts above request rate mean retry amplification |
+| Payment circuit breaker | `orderlab_breaker_state{state="open"}` and `rate(orderlab_breaker_rejections_total[1m])`; open state sheds payment calls until a half-open probe succeeds |
 | Saturation | `orderlab_db_pool_connections{service="orders-api"}` by `state`; `waiting` above 0 with `in_use` at `max` is pool exhaustion |
 | Version | `curl -s localhost:8000/version` and Loki `{service_name="orders-api"} \|= "started"` |
 | Logs for one request | Loki `{service_name="orders-api"} \| trace_id="<id>"` |
@@ -52,7 +53,7 @@ The first update states impact and next update time even when the cause is unkno
 
 | Hypothesis | Mitigation | Verify |
 |---|---|---|
-| Slow dependency, retries amplifying load | `python3 scripts/lab.py fault payments '{}'`; in Kubernetes, lower `DEPENDENCY_ATTEMPTS` or shed traffic | Dependency attempts fall back to the request rate; 503s stop |
+| Slow dependency, retries amplifying load | `python3 scripts/lab.py fault payments '{}'`; the process-local breaker allows one probe after one second; repeat the original idempotency key after recovery | Breaker returns to `closed`, dependency attempts fall back to the request rate, and 503s stop |
 | Bad rollout | Redeploy the previous version: `docker compose up -d --no-deps --force-recreate --pull never api`; in Kubernetes, `kubectl argo rollouts abort api -n orderlab-<env>` during a canary, `kubectl argo rollouts undo api -n orderlab-<env>` after promotion | `/version` shows the previous version; error ratio returns to baseline |
 | Resource exhaustion | Remove the slow work: `python3 scripts/lab.py fault api '{}'`; shed load before resizing the pool | `waiting` returns to 0; p95 below 400 ms |
 | Data loss or corruption | Restore into the isolated target: `python3 scripts/lab.py restore <newest backups/*.dump>` | Hash match, newest recovered transaction, read and write succeed |

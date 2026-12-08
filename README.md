@@ -125,7 +125,7 @@ backup archive --restore--> isolated restore-db + restore-api + restore-payments
 
 The services use separate logical tables in one lab database. The payment transaction commits independently, so a payment can succeed while its HTTP response is lost. This gives the course a real ambiguous-outcome problem without adding a second database server. Production trust/isolation boundaries would differ.
 
-The API commits a pending order intent, locks that order during confirmation, calls the idempotent downstream, then commits its final state. Both services use database uniqueness, not process memory, to prevent duplicate business effects. A bounded retry budget handles transient failures; permanent declines remain `rejected`. Pending operations can be resumed by repeating the original key and payload. No background reconciler is supplied.
+The API commits a pending order intent, locks that order during confirmation, calls the idempotent downstream, then commits its final state. Both services use database uniqueness, not process memory, to prevent duplicate business effects. A bounded retry budget handles transient failures; after three consecutive transient payment failures, a process-local breaker sheds calls until one half-open probe succeeds. Payment 4xx responses remain visible and do not trip the breaker. Pending operations can be resumed by repeating the original key and payload. No background reconciler is supplied.
 
 `/health/live` checks process liveness. `/health/ready` checks PostgreSQL and the readiness switch; it does not restart the service because a payment dependency is down. One Uvicorn worker per container keeps lab fault controls deterministic. See [design decisions](docs/adr/) and [known limitations](docs/architecture.md).
 
@@ -136,7 +136,7 @@ python3 scripts/lab.py test
 python3 scripts/verify.py
 ```
 
-`test` checks persistence, concurrent duplicates, payload conflicts, timeout after payment commit, lost API responses, retry exhaustion/recovery, declines, readiness, admin controls, migration compatibility, route labels, and release-gate logic. Run it against an idle lab: tests deliberately change fault settings and apply additive migrations.
+`test` checks persistence, concurrent duplicates, payload conflicts, timeout after payment commit, lost API responses, retry exhaustion/recovery, breaker trip and half-open recovery, permanent payment errors, declines, readiness, admin controls, migration compatibility, route labels, and release-gate logic. Run it against an idle lab: tests deliberately change fault settings and apply additive migrations.
 
 `verify.py` runs lint, the integration/gate tests, ten Prometheus alert scenarios, live trace/metric/dashboard checks, an API restart/persistence check, and an isolated restore with a known post-backup transaction. Evidence lands in `evidence/verification.json`, `evidence/restore.json`, and log files. It exits nonzero on a failed check. Recovery targets are 15 minutes RTO and 5 minutes snapshot-age RPO for this lab only.
 
@@ -146,6 +146,7 @@ python3 scripts/verify.py
 python3 scripts/lab.py fault payments '{"latency_ms":800}'
 python3 scripts/lab.py fault payments '{"fail_next":3}'
 python3 scripts/lab.py fault payments '{"timeout_after_commit_ms":900}'
+python3 scripts/lab.py fault payments '{"response_status":422}'
 python3 scripts/lab.py fault api '{"db_hold_ms":800}'
 python3 scripts/lab.py fault api '{"fail_every":5}'
 python3 scripts/lab.py fault api '{"response_delay_after_commit_ms":1500}'

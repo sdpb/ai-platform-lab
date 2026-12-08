@@ -82,6 +82,8 @@ async def charge(payload: Charge, request: Request):
         await asyncio.sleep(faults.latency_ms / 1000)
     if fail:
         raise HTTPException(503, "Injected transient dependency failure")
+    if faults.response_status is not None:
+        raise HTTPException(faults.response_status, "Injected permanent payment response")
     with tracer.start_as_current_span("payments.commit"):
         async with state.pool.connection() as conn:
             await conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (str(payload.order_id),))
