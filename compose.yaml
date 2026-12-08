@@ -52,6 +52,7 @@ services:
       <<: *env
       PAYMENTS_URL: http://payments:8000
       STARTUP_DELAY_SECONDS: ${STARTUP_DELAY_SECONDS:-0}
+      INITIAL_FAIL_EVERY: ${INITIAL_FAIL_EVERY:-0}
     ports: ["127.0.0.1:${API_PORT:-8000}:8000"]
     depends_on:
       migrate: {condition: service_completed_successfully}

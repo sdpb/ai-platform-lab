@@ -213,6 +213,16 @@ Use the actual archive path printed by `backup`. An exported PostgreSQL snapshot
 
 Restore replaces **only** the disposable `restore-db` database, never the main database. It starts an isolated application on [localhost:8100/docs](http://localhost:8100/docs), compares all restored order/payment rows, reads an existing order, and creates/reads a new one. `evidence/restore.json` records actual elapsed recovery time, snapshot age, newest restored transaction, known new orders absent from the backup, and whether targets were met. An old backup may restore correctly but fail the RPO gate. This is a logical full-backup drill, not point-in-time recovery or multi-region DR.
 
+## Incident drill
+
+```sh
+make incident
+python3 scripts/incident.py update "Impact: ... Next update: ..."
+python3 scripts/incident.py resolve
+```
+
+`make incident` runs steady traffic, then injects one hidden scenario: a slow dependency with retry amplification, a bad rollout, or database pool exhaustion. `update` timestamps each status update. `resolve` only closes the incident once 200 probe orders succeed with p95 under 400 ms, then writes `evidence/week5-incident/incident-<start>.json` with the time to first update (target 10 minutes) and to verified recovery. Roles, the update template, triage queries and mitigations are in the [runbook](docs/runbook.md); reviews use the [postmortem template](docs/incidents/postmortem-template.md).
+
 ## CI/CD
 
 | Workflow | Trigger | What it does |
@@ -226,7 +236,8 @@ AWS access uses GitHub OIDC only; there are no long-lived keys. The release work
 ## Docs
 
 - [Decision records](docs/adr/): [ADR-000](docs/adr/000-release-strategy.md) release path, [ADR-001](docs/adr/001-iac-and-environment-strategy.md) IaC and environments, [ADR-002](docs/adr/002-runtime-and-capacity.md) runtime and capacity, [ADR-003](docs/adr/003-release-strategy-and-resilience.md) release strategy and resilience.
-- [Runbook](docs/runbook.md): diagnosis, recovery, and escalation.
+- [Runbook](docs/runbook.md): incident roles, status updates, triage, mitigation, recovery, and escalation.
+- [Postmortem template](docs/incidents/postmortem-template.md): blameless review with at least three prevention actions.
 - [Architecture and limits](docs/architecture.md): transaction boundaries and operational trade-offs.
 - [Starter material](docs/starter/): the original 4-week course guide, scope and verification report, kept for reference.
 
